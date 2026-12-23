@@ -99,9 +99,12 @@ func (r *renderer) jsonCall(name string, doc qb.Expr, keys []string, after strin
 	r.write(")")
 }
 
-// jsonDoc writes the document a JSON function reads. SQL Server's functions
-// fail on the document null, which an empty pointer, map or slice is stored as,
-// so there it is read as NULL (#635).
+// jsonDoc writes the document a JSON function reads. SQL Server's functions fail on
+// one that is not an object or an array, such as the null an empty pointer, map or
+// slice is stored as, so there it is read as NULL (#635). ISJSON tells, but parses
+// the document a second time, so it is asked only of one as short as null is: 8
+// bytes in nvarchar. Comparing with N'null' would not do for a column of SQL Server
+// 2025's json type, which compares with nothing.
 func (r *renderer) jsonDoc(doc qb.Expr) {
 	if r.s.JSON != JSONSQLServer {
 		r.expr(doc)
@@ -109,9 +112,13 @@ func (r *renderer) jsonDoc(doc qb.Expr) {
 		return
 	}
 
-	r.write("NULLIF(")
+	r.write("CASE WHEN DATALENGTH(")
 	r.expr(doc)
-	r.write(", N'null')")
+	r.write(") > 8 OR ISJSON(")
+	r.expr(doc)
+	r.write(") = 1 THEN ")
+	r.expr(doc)
+	r.write(" END")
 }
 
 // jsonValue writes the value at a path inside a document, cast to its type. A
@@ -753,8 +760,9 @@ func (s *jsonSpelled) scalar(p jsonPlace, want any) {
 		// The root as a scalar: JSON_VALUE reads it, without its type, and
 		// reads a null and nothing alike, so a null is compared as text.
 		if want == nil {
+			s.r.write("CAST(")
 			s.r.expr(s.doc)
-			s.r.write(" = N'null'")
+			s.r.write(" AS nvarchar(max)) = N'null'")
 
 			return
 		}
