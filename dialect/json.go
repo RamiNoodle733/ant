@@ -92,11 +92,26 @@ func (r *renderer) pgJSON(doc qb.Expr, keys []string, text bool) {
 func (r *renderer) jsonCall(name string, doc qb.Expr, keys []string, after string) {
 	r.write(name)
 	r.write("(")
-	r.expr(doc)
+	r.jsonDoc(doc)
 	r.write(", ")
 	r.jsonPath(keys)
 	r.write(after)
 	r.write(")")
+}
+
+// jsonDoc writes the document a JSON function reads. SQL Server's functions
+// fail on the document null, which an empty pointer, map or slice is stored as,
+// so there it is read as NULL (#635).
+func (r *renderer) jsonDoc(doc qb.Expr) {
+	if r.s.JSON != JSONSQLServer {
+		r.expr(doc)
+
+		return
+	}
+
+	r.write("NULLIF(")
+	r.expr(doc)
+	r.write(", N'null')")
 }
 
 // jsonValue writes the value at a path inside a document, cast to its type. A
@@ -621,7 +636,7 @@ func (s *jsonSpelled) path(p jsonPlace) {
 // call writes name(doc, path of p).
 func (s *jsonSpelled) call(name string, p jsonPlace) {
 	s.r.write(name + "(")
-	s.r.expr(s.doc)
+	s.r.jsonDoc(s.doc)
 	s.r.write(", ")
 	s.path(p)
 	s.r.write(")")
@@ -736,15 +751,16 @@ func (s *jsonSpelled) scalar(p jsonPlace, want any) {
 
 	if len(p.keys) == 0 {
 		// The root as a scalar: JSON_VALUE reads it, without its type, and
-		// reads a null and nothing alike.
+		// reads a null and nothing alike, so a null is compared as text.
 		if want == nil {
-			s.r.write("1 = 0")
+			s.r.expr(s.doc)
+			s.r.write(" = N'null'")
 
 			return
 		}
 
 		s.r.write("JSON_VALUE(")
-		s.r.expr(s.doc)
+		s.r.jsonDoc(s.doc)
 		s.r.write(", '$') = ")
 		s.r.jsonBind(scalarText(want), s.sensitive)
 

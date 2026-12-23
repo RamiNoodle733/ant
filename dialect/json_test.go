@@ -66,8 +66,8 @@ func TestRenderJSONValue(t *testing.T) {
 			`json_extract("users"."meta", '$."age"') > ?`,
 		},
 		"sqlserver": {
-			`JSON_VALUE([users].[meta], N'$."address"."city"') = @p1`,
-			`CAST(JSON_VALUE([users].[meta], N'$."age"') AS bigint) > @p1`,
+			`JSON_VALUE(NULLIF([users].[meta], N'null'), N'$."address"."city"') = @p1`,
+			`CAST(JSON_VALUE(NULLIF([users].[meta], N'null'), N'$."age"') AS bigint) > @p1`,
 		},
 	}
 
@@ -119,8 +119,8 @@ func TestRenderJSONKeys(t *testing.T) {
 			nil,
 		},
 		"sqlserver": {
-			`JSON_VALUE([users].[meta], N'$."it''s \"a.b\""') IS NULL`,
-			`JSON_VALUE([users].[meta], N'$."a\\b"') IS NULL`,
+			`JSON_VALUE(NULLIF([users].[meta], N'null'), N'$."it''s \"a.b\""') IS NULL`,
+			`JSON_VALUE(NULLIF([users].[meta], N'null'), N'$."a\\b"') IS NULL`,
 			nil,
 			nil,
 		},
@@ -178,7 +178,7 @@ func TestRenderJSONContains(t *testing.T) {
 		"postgres":  `(("users"."meta" -> 'tags') @> CAST($1 AS jsonb))`,
 		"mysql":     "JSON_CONTAINS(`users`.`meta`, ?, '$.\"tags\"') = 1",
 		"sqlite":    `(json_type("users"."meta", '$."tags"') = 'array' AND EXISTS (SELECT 1 FROM json_each("users"."meta", '$."tags"') AS ant_json1 WHERE (json_type("users"."meta", ant_json1.fullkey) = 'text' AND json_extract("users"."meta", ant_json1.fullkey) = ?)))`,
-		"sqlserver": `(LEFT(LTRIM(JSON_QUERY([users].[meta], N'$."tags"')), 1) = '[' AND EXISTS (SELECT 1 FROM OPENJSON([users].[meta], N'$."tags"') AS ant_json1 WHERE (ant_json1.[type] = 1 AND ant_json1.[value] = @p1)))`,
+		"sqlserver": `(LEFT(LTRIM(JSON_QUERY(NULLIF([users].[meta], N'null'), N'$."tags"')), 1) = '[' AND EXISTS (SELECT 1 FROM OPENJSON(NULLIF([users].[meta], N'null'), N'$."tags"') AS ant_json1 WHERE (ant_json1.[type] = 1 AND ant_json1.[value] = @p1)))`,
 	}
 
 	for name, sql := range want {
@@ -224,7 +224,7 @@ func TestRenderJSONUnsignedAndTimeOperands(t *testing.T) {
 		"mariadb":  {"CAST(JSON_VALUE(`users`.`meta`, '$.\"big\"') AS UNSIGNED) = ?", huge},
 		"sqlite":   {`json_extract("users"."meta", '$."big"') = ?`, float64(huge)},
 		"sqlserver": {
-			`CAST(JSON_VALUE([users].[meta], N'$."big"') AS decimal(20, 0)) = @p1`,
+			`CAST(JSON_VALUE(NULLIF([users].[meta], N'null'), N'$."big"') AS decimal(20, 0)) = @p1`,
 			"9223372036854775808",
 		},
 	}

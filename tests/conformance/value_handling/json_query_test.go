@@ -869,3 +869,84 @@ func TestJSONConditionsOnPostgresJSON(t *testing.T) {
 		}
 	})
 }
+
+// Sparse keeps documents that are the JSON null when left empty: a pointer, a
+// map and a slice.
+type Sparse struct {
+	ID     int64
+	Place  ant.JSON[*Place]
+	Labels ant.JSON[map[string]string]
+	Tags   ant.JSON[[]string]
+}
+
+func (Sparse) Configure(b *ant.ModelBuilder[Sparse]) { b.Table("json_sparse") }
+
+var Sparses = ant.Fields[Sparse]()
+
+type SparseDB struct {
+	ant.Context
+	Sparses ant.Table[Sparse]
+}
+
+// A row whose document is the JSON null does not fail a condition on the table,
+// which SQL Server's JSON functions did (#635).
+func TestJSONNullDocument(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		db, err := ant.Open[SparseDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		require.NoError(t, db.EnsureCreated(ctx))
+		t.Cleanup(func() { _ = db.EnsureDeleted(context.Background()) })
+
+		full := &Sparse{
+			Place:  ant.JSON[*Place]{V: &Place{City: "Riga"}},
+			Labels: ant.JSON[map[string]string]{V: map[string]string{"a": "b"}},
+			Tags:   ant.JSON[[]string]{V: []string{"go"}},
+		}
+
+		empty := &Sparse{}
+		require.NoError(t, db.Sparses.Insert(ctx, full, empty))
+
+		for name, tc := range map[string]struct {
+			cond ant.Cond
+			want []int64
+		}{
+			"field":             {ant.Eq(&Sparses.Place.V.City, "Riga"), []int64{full.ID}},
+			"field is null":     {ant.IsNull(&Sparses.Place.V.City), []int64{empty.ID}},
+			"text":              {ant.JSONText(&Sparses.Labels, "a").Eq("b"), []int64{full.ID}},
+			"text of the whole": {ant.JSONText(&Sparses.Place, "city").IsNull(), []int64{empty.ID}},
+			"has":               {ant.JSONHas(&Sparses.Place.V.City), []int64{full.ID}},
+			"has key":           {ant.JSONHasKey(&Sparses.Labels, "a"), []int64{full.ID}},
+			"no key":            {ant.Not(ant.JSONHasKey(&Sparses.Labels, "a")), []int64{empty.ID}},
+			"length":            {ant.JSONLength(&Sparses.Tags).Eq(1), []int64{full.ID}},
+			"no length":         {ant.JSONLength(&Sparses.Tags).IsNull(), []int64{empty.ID}},
+			"contains object": {
+				ant.JSONContains(&Sparses.Place, map[string]any{"city": "Riga"}),
+				[]int64{full.ID},
+			},
+			"does not contain": {
+				ant.Not(ant.JSONContains(&Sparses.Place, map[string]any{"city": "Riga"})),
+				[]int64{empty.ID},
+			},
+			"contains element": {ant.JSONContains(&Sparses.Tags, []string{"go"}), []int64{full.ID}},
+			"contains scalar":  {ant.JSONContains(&Sparses.Tags, "go"), []int64{full.ID}},
+			"contains null":    {ant.JSONContains(&Sparses.Tags, nil), []int64{empty.ID}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				rows, err := db.Sparses.Where(tc.cond).All(ctx)
+				require.NoError(t, err)
+
+				ids := []int64{}
+
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+
+				require.Equal(t, tc.want, ids)
+			})
+		}
+	})
+}

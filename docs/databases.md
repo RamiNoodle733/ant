@@ -157,6 +157,7 @@ Names, comments and strings are left alone as each database writes them: a name 
 - `After` cannot order by a probe into a document, and says so with `ErrJSONPath`; `Page` and `Chunk` can.
 - A whole JSON column compares with `Eq`, `Ne` and `In` on every database: as a document on PostgreSQL and MySQL, where key order and spacing do not count, and as the text stored on the others.
 - SQL Server's `JSON_VALUE` reads a string of at most 4000 characters, and a longer one as NULL.
+- SQL Server's JSON functions refuse the document `null`, which an empty pointer, map or slice is stored as, so ant reads it through `NULLIF(column, N'null')`. A computed column indexed for a JSON condition has to read it the same way. A document that is another scalar, as a number, still fails there.
 - Text inside a document compares case-sensitively on PostgreSQL, SQLite and MySQL (`utf8mb4_bin`), and by the connection's collation on MariaDB and the database's on SQL Server, which ignore case by default.
 - `JSONText` of an object or an array gives its JSON text on PostgreSQL, MySQL, MariaDB and SQLite, and NULL on SQL Server, whose `JSON_VALUE` reads only scalars.
 - A key path, never a value, is written into the statement, quoted, so an expression index on the same expression serves the query. On MySQL and MariaDB a path with a backslash or a double quote in a key is bound instead, since a literal there reads a backslash by `sql_mode`.
